@@ -3,7 +3,7 @@
 [![OS](https://img.shields.io/badge/OS-Linux-orange.svg?style=flat-square)](https://kernel.org)
 [![Aya](https://img.shields.io/badge/Loader-Aya--eBPF-blue.svg?style=flat-square)](https://github.com/aya-rs/aya)
 [![Rust](https://img.shields.io/badge/Language-Rust--1.75%2B-red.svg?style=flat-square)](https://www.rust-lang.org)
-[![Status](https://img.shields.io/badge/Status-10%2F10--Production--Ready-success.svg?style=flat-square)](#)
+[![Status](https://img.shields.io/badge/Status-Experimental-orange.svg?style=flat-square)](#status)
 
 DAEMON CHOIR is a local-first, privacy-preserving systems telemetry sonification engine for Linux. It taps into low-level kernel events (CPU scheduling, memory reclaim pressure, network I/O, and process lifecycle) using lockless **eBPF ring buffers**, processes them through a decoupled, bounded userspace pipeline, and maps them in real time into generative audio control streams via **Open Sound Control (OSC)**.
 
@@ -211,7 +211,12 @@ OSCdef(\execTrigger, { |msg|
 The Conductor exposes a local HTTP REST API at `127.0.0.1:9876` for hot-reloading configurations, fetching live telemetry dashboard stats, and managing daemon lifecycles.
 
 ### API Specifications
-Authoritative OpenAPI specification is located in [docs/api/control-api.openapi.yaml](file:///Users/macbookprom1pro/Downloads/daemonchoirv6/docs/api/control-api.openapi.yaml).
+Authoritative OpenAPI specification is located in [docs/api/control-api.openapi.yaml](docs/api/control-api.openapi.yaml).
+
+All write/control endpoints are loopback-only. Shutdown and privacy wipe require
+the `X-Daemon-Choir` header. Config reload and backend updates reject invalid
+configs, and OSC backends are restricted to loopback `IP:port` addresses so
+telemetry cannot be forwarded off-host.
 
 | Endpoint | Method | Security Headers | Description |
 |---|---|---|---|
@@ -259,8 +264,9 @@ daemon-choir/
    ```
 2. **Compile Daemon & TUI**:
    ```bash
-   cargo build --release --features ebpf
+   cargo build --release --locked --features ebpf
    ```
+   Build without the `ebpf` feature for simulation-only mode: `cargo build --release --locked`.
 
 ### Execution Modes
 * **Simulation Mode (Portability Fallback)**:
@@ -275,10 +281,25 @@ daemon-choir/
   ```
 
 ### Running Tests
-The workspace features unit tests (for FNV-1a hashing, EMA calculations, and linear/step mapping transformations) and integration tests (for isolated database storage, pipeline aggregator stale detection, and REST API routing):
+The workspace features unit tests (for FNV-1a hashing, EMA calculations, and linear/step mapping transformations) and integration tests (for isolated database storage, pipeline aggregator stale detection, REST API routing, and config/loopback validation):
 ```bash
-cargo test
+cargo test --workspace --locked
+make script-check   # bash -n validation for install/uninstall scripts
 ```
+
+GitHub Actions runs `cargo check`, `cargo test`, and shell syntax checks on
+pushes and pull requests.
+
+### Security notes
+- Loopback-only API and OSC backends are enforced in config validation.
+- Default config and SQLite files are created with `0600` permissions and
+telemetry uses hashed identifiers only.
+- Privacy wipe uses SQLite `secure_delete` plus `VACUUM` so deleted rows are not
+left in free pages.
+- The systemd unit grants write access only to `%h/.local/share/daemon-choir`.
+`NoNewPrivileges` is left off because it disables the `CAP_BPF`/`CAP_PERFMON`
+file capabilities used in real kernel mode; use simulation mode if you need
+stricter sandboxing.
 
 ### Installation
 Install the daemon system-wide under custom systemd sandboxing rules:
