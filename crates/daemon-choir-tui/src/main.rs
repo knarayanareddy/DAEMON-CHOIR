@@ -53,8 +53,13 @@ struct Metrics {
 
 #[tokio::main]
 async fn main() {
-    let client = reqwest::Client::new();
-    let url = "http://127.0.0.1:9876";
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    let url = std::env::var("DAEMON_CHOIR_API_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:9876".to_string());
+    let url = url.as_str();
 
     println!("==========================================================");
     println!("             DAEMON CHOIR TUI CLI CLIENT");

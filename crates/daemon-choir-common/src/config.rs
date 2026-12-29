@@ -1,4 +1,5 @@
 use serde::{Serialize, Deserialize};
+use std::net::SocketAddr;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -96,6 +97,63 @@ pub struct MappingRule {
 fn default_transform() -> String { "linear".to_string() }
 fn default_input_range() -> [f64; 2] { [0.0, 1.0] }
 fn default_output_range() -> [f64; 2] { [0.0, 1.0] }
+
+/// Validate that OSC backends are bounded and cannot exfiltrate telemetry off-host.
+pub fn validate_osc_backends(backends: &[OscBackendConfig]) -> Result<(), String> {
+    if backends.len() > 16 {
+        return Err("at most 16 OSC backends are allowed".to_string());
+    }
+    for backend in backends {
+        let name = backend.name.trim();
+        if name.is_empty() || name.len() > 64 || name.chars().any(|c| c.is_control()) {
+            return Err("OSC backend name must be 1-64 printable characters".to_string());
+        }
+        let addr: SocketAddr = backend
+            .address
+            .parse()
+            .map_err(|_| format!("OSC backend '{}' has an invalid IP:port address", name))?;
+        if !addr.ip().is_loopback() {
+            return Err(format!("OSC backend '{}' must use a loopback address", name));
+        }
+        if addr.port() == 0 {
+            return Err(format!("OSC backend '{}' must use a non-zero port", name));
+        }
+    }
+    Ok(())
+}
+
+impl Config {
+    /// Validate loaded or reloaded configuration before applying it.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.daemon.control_api_port == 0 {
+            return Err("control_api_port cannot be 0".to_string());
+        }
+        if self.mapping.len() > 256 {
+            return Err("at most 256 mapping rules are allowed".to_string());
+        }
+        for rule in &self.mapping {
+            if rule.source_metric.trim().is_empty() || rule.source_metric.len() > 128 {
+                return Err("mapping source_metric must be 1-128 characters".to_string());
+            }
+            let address = rule.osc_address.as_str();
+            if !address.starts_with('/')
+                || address.len() > 255
+                || address.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err("mapping osc_address must start with '/' and contain no whitespace or control characters".to_string());
+            }
+            if !matches!(rule.transform.as_str(), "linear" | "exponential" | "logarithmic" | "step") {
+                return Err(format!("unsupported transform '{}'", rule.transform));
+            }
+            if !rule.input_range.iter().all(|v| v.is_finite())
+                || !rule.output_range.iter().all(|v| v.is_finite())
+            {
+                return Err("mapping ranges must contain finite numbers".to_string());
+            }
+        }
+        validate_osc_backends(&self.backends.osc)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MetaConfig {

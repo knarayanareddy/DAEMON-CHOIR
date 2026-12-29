@@ -11,7 +11,7 @@ use axum::{
 };
 use serde::Serialize;
 use tracing::{info, error};
-use daemon_choir_common::config::{Config, OscBackendConfig, MappingRule};
+use daemon_choir_common::config::{Config, OscBackendConfig, MappingRule, validate_osc_backends};
 use daemon_choir_common::metrics::StateSnapshot;
 use crate::probe_manager::ProbeStats;
 use crate::osc::{OscMetrics, PrometheusHistogram};
@@ -194,9 +194,13 @@ async fn handle_config_reload(State(state): State<Arc<AppState>>) -> Response {
         Ok(cfg) => cfg,
         Err(e) => {
             error!("Failed to parse config TOML: {}", e);
-            return (StatusCode::CONFLICT, format!("Config parse error: {}", e)).into_response();
+            return (StatusCode::CONFLICT, "Config parse error").into_response();
         }
     };
+    if let Err(e) = new_cfg.validate() {
+        error!("Rejected invalid config reload: {}", e);
+        return (StatusCode::BAD_REQUEST, "Invalid config: validation failed").into_response();
+    }
 
     // Update active memory config
     if let Ok(mut lock) = state.current_config.write() {
@@ -219,13 +223,22 @@ async fn handle_config_backends(
     Json(new_backends): Json<Vec<OscBackendConfig>>,
 ) -> Response {
     info!("Updating OSC backends dynamically...");
-    
-    if let Ok(mut lock) = state.osc_backends.write() {
-        *lock = new_backends.clone();
+    if let Err(e) = validate_osc_backends(&new_backends) {
+        error!("Rejected invalid OSC backend update: {}", e);
+        return (StatusCode::BAD_REQUEST, "Invalid OSC backends").into_response();
     }
 
-    if let Ok(mut lock) = state.current_config.write() {
-        lock.backends.osc = new_backends;
+    {
+        let mut backends_lock = match state.osc_backends.write() {
+            Ok(lock) => lock,
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Poisoned backends lock").into_response(),
+        };
+        let mut config_lock = match state.current_config.write() {
+            Ok(lock) => lock,
+            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Poisoned config lock").into_response(),
+        };
+        *backends_lock = new_backends.clone();
+        config_lock.backends.osc = new_backends;
     }
 
     (StatusCode::OK, "Backends updated successfully").into_response()

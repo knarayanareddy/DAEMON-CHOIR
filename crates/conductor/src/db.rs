@@ -41,6 +41,7 @@ impl Database {
         // Attempt to open the connection
         let conn = match Connection::open(&file_path) {
             Ok(c) => {
+                let _ = c.execute_batch("PRAGMA secure_delete = ON;");
                 // Apply mode 0600 on Unix platforms as per §7.4
                 #[cfg(unix)]
                 {
@@ -190,13 +191,11 @@ impl Database {
             None => return Ok(()),
         };
 
-        if let Err(e) = conn.execute("DELETE FROM events", []) {
-            error!("Database wipe failed on events: {}. Disabling database persistence.", e);
-            *conn_lock = None;
-            return Err(e);
-        }
-        if let Err(e) = conn.execute("DELETE FROM snapshots", []) {
-            error!("Database wipe failed on snapshots: {}. Disabling database persistence.", e);
+        // Secure-delete and compact the file so deleted telemetry is not left in free pages.
+        if let Err(e) = conn.execute_batch(
+            "PRAGMA secure_delete = ON; DELETE FROM events; DELETE FROM snapshots; VACUUM;",
+        ) {
+            error!("Database wipe failed: {}. Disabling database persistence.", e);
             *conn_lock = None;
             return Err(e);
         }

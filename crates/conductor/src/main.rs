@@ -123,7 +123,18 @@ output_range = [0.0, 1.0]
 [meta]
 schema_version = "1"
 "#;
-        fs::write(&resolved_config_path, default_toml).ok();
+        if let Err(e) = fs::write(&resolved_config_path, default_toml) {
+            error!("Failed to write default config file at {:?}: {}", resolved_config_path, e);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(metadata) = fs::metadata(&resolved_config_path) {
+                let mut perms = metadata.permissions();
+                perms.set_mode(0o600);
+                let _ = fs::set_permissions(&resolved_config_path, perms);
+            }
+        }
     }
 
     // 3. Load active configuration
@@ -132,10 +143,9 @@ schema_version = "1"
     let config: Config = toml::from_str(&config_content)
         .unwrap_or_else(|e| panic!("Failed to parse config file: {}", e));
 
-    // Strict Loopback Bind Address Verification §3.2, TB-02
-    // If the port is misconfigured or binds to anything other than loopback, reject startup.
-    if config.daemon.control_api_port == 0 {
-        error!("CRITICAL MISCONFIGURATION: Control API port cannot be 0. Startup rejected.");
+    // Validate loopback-only OSC backends, mapping rules, and control API port.
+    if let Err(e) = config.validate() {
+        error!("CRITICAL MISCONFIGURATION: {}. Startup rejected.", e);
         std::process::exit(1);
     }
 
@@ -144,6 +154,7 @@ schema_version = "1"
     if window_ms < 10 || window_ms > 500 {
         warn!("Configured window_ms {} is out of bounds (10-500ms). Clamping dynamically.", window_ms);
     }
+    let window_ms = window_ms.clamp(10, 500);
 
     // Force simulation if CLI flag is passed
     let run_simulate = simulate || config.daemon.simulate;
@@ -181,7 +192,7 @@ schema_version = "1"
     let shared_config = Arc::new(RwLock::new(config.clone()));
     let shared_snapshot = Arc::new(RwLock::new(StateSnapshot {
         timestamp_us: 0,
-        window_ms: config.daemon.window_ms,
+        window_ms,
         stale: true,
         lost_events: 0,
         metrics: Default::default(),
@@ -267,7 +278,7 @@ schema_version = "1"
         agg_events_rx,
         snapshots_tx,
         Some(db_snapshots_tx),
-        config.daemon.window_ms,
+        window_ms,
         shared_snapshot.clone(),
         snapshot_timestamp_us.clone(),
         cumulative_lost_events,

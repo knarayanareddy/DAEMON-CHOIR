@@ -26,9 +26,14 @@ test:
 install: build install-caps install-systemd
 	@echo "Full installation complete."
 
+# Validate shell scripts and workspace metadata without needing cargo.
+script-check:
+	bash -n scripts/install.sh scripts/uninstall.sh
+
 install-caps:
 	@echo "Setting CAP_BPF + CAP_PERFMON on installed binary..."
-	sudo cp target/release/conductor /usr/local/bin/daemon-choir
+	sudo install -m 0755 target/release/conductor /usr/local/bin/daemon-choir
+	sudo install -m 0755 target/release/daemon-choir-tui /usr/local/bin/daemon-choir-tui
 	sudo setcap 'cap_bpf,cap_perfmon=ep' /usr/local/bin/daemon-choir
 
 install-systemd:

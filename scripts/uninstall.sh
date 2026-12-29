@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
 echo "=========================================================="
 echo "          DAEMON CHOIR - Uninstallation Script"
 echo "=========================================================="
+
+if [[ -z "${HOME:-}" || "$HOME" == "/" ]]; then
+    echo "Error: HOME is not set to a safe user directory."
+    exit 1
+fi
 
 echo "1. Stopping and disabling systemd user service..."
 systemctl --user stop daemon-choir.service || true
