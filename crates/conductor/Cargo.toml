@@ -24,7 +24,7 @@ ebpf = ["dep:aya"]
 
 [dev-dependencies]
 criterion = "0.5"
-tower = { version = "0.4", features = ["util"] }
+tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 
 [[bench]]
